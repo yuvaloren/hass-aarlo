@@ -14,7 +14,7 @@
   "issue_tracker": "https://github.com/twrecked/hass-aarlo/issues",
   "requirements": [
     "unidecode",
-    "pyaarlo==0.9.0b9"
+    "pyaarlo @ git+https://github.com/yuvaloren/pyaarlo@0588b1669ae33bbb14c6eee268e5755443e1112b"
   ],
-  "version": "0.9.0-beta.11"
+  "version": "0.9.0-beta.11+teamok.0588b16"
 }
