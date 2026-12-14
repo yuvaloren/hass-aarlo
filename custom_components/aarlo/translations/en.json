@@ -108,7 +108,7 @@
           "sensor_temperature": "Room temperature",
           "sensor_humidity": "Room humidity",
           "sensor_air_quality": "Air quality",
-          "event_captions": "Event captions, with recognized people and vehicles (extra requests to Arlo for each recording)"
+          "event_captions": "Event captions"
         }
       },
       "switch": {

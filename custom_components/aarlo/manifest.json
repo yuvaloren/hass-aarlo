@@ -16,5 +16,5 @@
     "unidecode",
     "pyaarlo @ git+https://github.com/yuvaloren/pyaarlo@71e4fdb40709a0c4edaf590b5dd63685043550ad"
   ],
-  "version": "0.9.0-beta.11+teamok.71e4fdb.06d47df"
+  "version": "0.9.0-beta.11+teamok.71e4fdb.f44329e"
 }
