@@ -16,9 +16,8 @@ from homeassistant.const import (
     CONF_MONITORED_CONDITIONS,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.config_validation import PLATFORM_SCHEMA
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.components.sensor import (
     DOMAIN as SENSOR_DOMAIN,
@@ -37,24 +36,28 @@ from pyaarlo.constant import (
     CAPTURED_TODAY_KEY,
     HUMIDITY_KEY,
     LAST_CAPTURE_KEY,
+    LAST_VIDEO_CAPTION_KEY,
     LAST_VIDEO_CREATED_KEY,
+    LAST_VIDEO_PEOPLE_KEY,
+    LAST_VIDEO_VEHICLES_KEY,
     SIGNAL_STR_KEY,
     TEMPERATURE_KEY,
     TOTAL_CAMERAS_KEY,
 )
+from pyaarlo.feed import captured_at
 
 from .const import (
+    ATTR_CAPTION,
     ATTR_CAPTURED_AT,
+    ATTR_RECOGNIZED_PEOPLE,
+    ATTR_RECOGNIZED_VEHICLES,
     COMPONENT_ATTRIBUTION,
     COMPONENT_BRAND,
-    COMPONENT_CAPTIONS,
     COMPONENT_CONFIG,
     COMPONENT_DATA,
     COMPONENT_DOMAIN,
-    CONF_ADD_AARLO_PREFIX,
-    SIGNAL_CAPTION_UPDATED,
+    CONF_ADD_AARLO_PREFIX
 )
-from .captions import captured_at
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,7 +139,6 @@ async def async_setup_entry(
 
     aarlo_config = hass.data[COMPONENT_CONFIG][COMPONENT_DOMAIN]
     config = hass.data[COMPONENT_CONFIG][SENSOR_DOMAIN]
-    captions = hass.data.get(COMPONENT_CAPTIONS)
     _LOGGER.debug(f"sensor={config}")
 
     sensors = []
@@ -147,7 +149,7 @@ async def async_setup_entry(
         else:
             for camera in arlo.cameras:
                 if camera.has_capability(sensor_value["key"]):
-                    sensors.append(ArloSensor(arlo, camera, aarlo_config, sensor_type, sensor_value, captions))
+                    sensors.append(ArloSensor(arlo, camera, aarlo_config, sensor_type, sensor_value))
             for doorbell in arlo.doorbells:
                 if doorbell.has_capability(sensor_value["key"]):
                     sensors.append(ArloSensor(arlo, doorbell, aarlo_config, sensor_type, sensor_value))
@@ -176,11 +178,11 @@ class ArloSensor(SensorEntity):
     def suggested_object_id(self, value: str | None) -> None:
         self._attr_suggested_object_id = value
 
-    def __init__(self, arlo, device, aarlo_config, sensor_type, sensor_value, captions=None):
+    def __init__(self, arlo, device, aarlo_config, sensor_type, sensor_value):
         """Initialize an Arlo sensor."""
 
+        self._arlo = arlo
         self._sensor_type = sensor_type
-        self._captions = captions if sensor_type == "last_capture" else None
         self._main_attr = sensor_value["key"]
 
         if device is None:
@@ -225,14 +227,13 @@ class ArloSensor(SensorEntity):
             self._attr_native_value = self._device.attribute(self._main_attr)
             self._device.add_attr_callback(self._main_attr, update_state)
 
-        if self._captions is not None:
-            @callback
-            def caption_updated():
+        if self._sensor_type == "last_capture":
+            def update_caption(_device, attr, value):
                 self.schedule_update_ha_state()
 
-            self.async_on_remove(async_dispatcher_connect(
-                self.hass, SIGNAL_CAPTION_UPDATED.format(self._device.device_id), caption_updated
-            ))
+            self._device.add_attr_callback(LAST_VIDEO_CAPTION_KEY, update_caption)
+            self._device.add_attr_callback(LAST_VIDEO_PEOPLE_KEY, update_caption)
+            self._device.add_attr_callback(LAST_VIDEO_VEHICLES_KEY, update_caption)
 
     @property
     def extra_state_attributes(self):
@@ -256,11 +257,20 @@ class ArloSensor(SensorEntity):
                 attrs["object_region"] = self._device.last_video_object_region
             else:
                 attrs["object_type"] = None
+
             created = self._device.attribute(LAST_VIDEO_CREATED_KEY)
             when = captured_at(created)
             if when is not None:
                 attrs[ATTR_CAPTURED_AT] = when
-            if self._captions is not None:
-                attrs.update(self._captions.attributes(self._device, created))
+
+            captions_enabled = (
+                getattr(getattr(self._arlo, "feed", None), "is_captions_enabled", True)
+                if self._arlo is not None
+                else True
+            )
+            if captions_enabled and hasattr(self._device, "last_video_caption"):
+                attrs[ATTR_CAPTION] = self._device.last_video_caption
+                attrs[ATTR_RECOGNIZED_PEOPLE] = self._device.last_video_people or None
+                attrs[ATTR_RECOGNIZED_VEHICLES] = self._device.last_video_vehicles or None
 
         return attrs

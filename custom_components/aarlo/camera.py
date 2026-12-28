@@ -41,6 +41,8 @@ from homeassistant.core import HomeAssistant, callback
 from webrtc_models import RTCIceServer
 from pyaarlo.sip import ArloSipError
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_platform
+from homeassistant.helpers.typing import VolDictType
 from homeassistant.helpers.aiohttp_client import async_aiohttp_proxy_stream
 from homeassistant.helpers.config_validation import PLATFORM_SCHEMA
 from homeassistant.helpers.entity import DeviceInfo
@@ -116,6 +118,14 @@ PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend({
 })
 
 CAMERA_SERVICE_SCHEMA = vol.Schema({vol.Required(ATTR_ENTITY_ID): cv.comp_entity_ids})
+PTZ_FIELDS: VolDictType = {
+    vol.Optional("pan"): vol.In(("left", "right")),
+    vol.Optional("tilt"): vol.In(("up", "down")),
+    vol.Optional("distance", default=0.05): vol.All(
+        vol.Coerce(float), vol.Range(min=0, min_included=False, max=1)
+    ),
+    vol.Optional("home", default=False): cv.boolean,
+}
 CAMERA_SERVICE_SNAPSHOT = CAMERA_SERVICE_SCHEMA.extend({
     vol.Required(ATTR_FILENAME): cv.template
 })
@@ -221,6 +231,9 @@ async def async_setup_entry(
             cameras_with_siren = True
 
     async_add_entities(cameras)
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        "camera_ptz", PTZ_FIELDS, "async_ptz"
+    )
 
     # Component services
     async def async_service_callback(call):
@@ -524,6 +537,25 @@ class ArloCam(Camera):
         self._attr_is_on = True
         self.async_write_ha_state()
 
+    async def async_ptz(
+        self, pan: str | None = None, tilt: str | None = None,
+        distance: float = 0.05, home: bool = False,
+    ) -> None:
+        """Move once or return to the camera's saved home position."""
+        if home == bool(pan or tilt):
+            raise HomeAssistantError("Specify pan and/or tilt, or home alone")
+        try:
+            if home:
+                accepted = await self._camera.async_ptz_home()
+            else:
+                x = {"left": -distance, "right": distance}.get(pan or "", 0.0)
+                y = {"down": -distance, "up": distance}.get(tilt or "", 0.0)
+                accepted = await self._camera.async_ptz_relative_move(x, y)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        if not accepted:
+            raise HomeAssistantError("Arlo did not accept the PTZ command")
+
     @property
     def extra_state_attributes(self):
         """Return the state attributes."""
@@ -552,6 +584,7 @@ class ArloCam(Camera):
                 (ATTR_LAST_VIDEO, self.last_video_url),
                 (ATTR_TIME_ZONE, self._camera.timezone),
                 (ATTR_STATE, self._camera.state),
+                ("interface_version", self._camera.interface_version),
             )
             if value is not None
         }
@@ -560,6 +593,11 @@ class ArloCam(Camera):
             ATTR_ATTRIBUTION: COMPONENT_ATTRIBUTION,
             "name": self._camera.name,
             "has_siren": self._camera.has_capability(SIREN_STATE_KEY),
+            "has_pan": self._camera.has_capability("pan"),
+            "has_tilt": self._camera.has_capability("tilt"),
+            "has_ai_captions": getattr(self._camera, "has_ai_captions", False),
+            "has_vehicle_recognition": getattr(self._camera, "has_vehicle_recognition", False),
+            "has_face_recognition": getattr(self._camera, "has_face_recognition", False),
             "device_brand": COMPONENT_BRAND,
             "device_id": self._camera.device_id,
             "device_model": self._camera.model_id,
@@ -1062,24 +1100,35 @@ async def websocket_library(hass, connection, msg):
         camera = get_entity_from_domain(hass, CAMERA_DOMAIN, msg["entity_id"])
         videos = []
         _LOGGER.debug("library+" + str(msg["at_most"]))
-        for v in camera.last_n_videos(msg["at_most"]):
-            videos.append(
-                {
-                    "created_at": v.created_at,
-                    "created_at_pretty": v.created_at_pretty(
-                        camera.last_capture_date_format
-                    ),
-                    "duration": v.media_duration_seconds,
-                    "url": v.video_url,
-                    "url_type": v.content_type,
-                    "thumbnail": v.thumbnail_url,
-                    "thumbnail_type": "image/jpeg",
-                    "object": v.object_type,
-                    "object_region": v.object_region,
-                    "trigger": v.object_type,
-                    "trigger_region": v.object_region,
-                }
-            )
+        last_videos = camera.last_n_videos(msg["at_most"])
+        arlo = hass.data.get(COMPONENT_DATA)
+        captions_on = bool(arlo and hasattr(arlo, "feed") and arlo.feed.is_captions_enabled)
+        if captions_on:
+            needs_enrichment = [v for v in last_videos if getattr(v, "caption", None) is None]
+            if needs_enrichment:
+                await arlo.feed.enrich_videos(needs_enrichment)
+
+        for v in last_videos:
+            v_dict = {
+                "created_at": v.created_at,
+                "created_at_pretty": v.created_at_pretty(
+                    camera.last_capture_date_format
+                ),
+                "duration": v.media_duration_seconds,
+                "url": v.video_url,
+                "url_type": v.content_type,
+                "thumbnail": v.thumbnail_url,
+                "thumbnail_type": "image/jpeg",
+                "object": v.object_type,
+                "object_region": v.object_region,
+                "trigger": v.object_type,
+                "trigger_region": v.object_region,
+            }
+            if captions_on:
+                v_dict["caption"] = getattr(v, "caption", None)
+                v_dict["people"] = getattr(v, "recognized_people", [])
+                v_dict["vehicles"] = getattr(v, "recognized_vehicles", [])
+            videos.append(v_dict)
         connection.send_message(
             websocket_api.result_message(
                 msg["id"],

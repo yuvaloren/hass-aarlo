@@ -1,3 +1,22 @@
+0.9.0-beta.13
+  - Event Captions: Add event captions and recognition support for recordings.
+    Expose caption, recognized people, and recognized vehicles on the last-capture
+    sensor, and fire `aarlo_caption_updated` events when Arlo generates captions
+    or identifies recognized people and vehicles (#1215). Initial implementation
+    by Yuval Oren (@yuvaloren).
+  - Rate Limiting: Respect backend HTTP 429 rate-limit cooldowns during setup by raising
+    `ConfigEntryNotReady` instead of rapidly cycling retries.
+  - Cameras: Expose Arlo's reported `interface_version`, `has_ai_captions`,
+    `has_vehicle_recognition`, and `has_face_recognition` in camera state attributes.
+  - Dependencies: Update `pyaarlo` requirement to `v0.9.0-beta.11`.
+
+0.9.0-beta.12
+  - Add directional buttons and a return-home button for motorized cameras. Use
+    `aarlo.camera_ptz` to move one step on either or both supported axes (#1209).
+  - Pin `pyaarlo==0.9.0b10` from PyPI. This fixes armed/disarmed mapping for V3
+    custom modes with empty names (#1210) and reduces repeated offline base
+    station warnings (pyaarlo#246).
+
 0.9.0-beta.11
   - Pin `pyaarlo==0.9.0b9` from PyPI to restore the moisture binary sensor and
     wet/dry updates for the Arlo All-in-One Sensor (MS1001) (pyaarlo#243).

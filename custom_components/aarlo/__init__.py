@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import pprint
+from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import persistent_notification
@@ -29,7 +30,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback
 )
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.issue_registry import (
     async_create_issue,
@@ -39,6 +40,7 @@ from homeassistant.helpers.typing import ConfigType
 import homeassistant.helpers.device_registry as dr
 
 from pyaarlo.constant import (
+    CAPTION_UPDATE_KEY,
     DEFAULT_AUTH_HOST,
     DEFAULT_HOST,
     DEVICE_ID_KEY,
@@ -50,10 +52,9 @@ from pyaarlo.constant import (
 from .const import *
 from .utils import get_entity_from_domain
 from .cfg import BlendedCfg, PyaarloCfg
-from .captions import ArloCaptions
 
 
-__version__ = "0.9.0-beta.11"
+__version__ = "0.9.0-beta.13"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,6 +178,7 @@ RESTART_SCHEMA = vol.Schema({
 ARLO_PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.CAMERA,
     Platform.LIGHT,
     Platform.MEDIA_PLAYER,
@@ -269,10 +271,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         str(Platform.SWITCH): cfg.switch_config,
     }
     _LOGGER.debug(f"update hass data {hass.data[COMPONENT_CONFIG]}")
-
-    # Look up Arlo's caption for each recording, if the option is on.
-    hass.data[COMPONENT_CAPTIONS] = ArloCaptions(hass, entry, arlo)
-    hass.data[COMPONENT_CAPTIONS].enable(entry.options.get(CONF_EVENT_CAPTIONS, DEFAULT_EVENT_CAPTIONS))
     
     # Create a pseudo device. We use this for device less entities.
     aarlo_device = {
@@ -289,6 +287,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Create the entities.
     await hass.config_entries.async_forward_entry_setups(entry, ARLO_PLATFORMS)
+
+    # Enable event captions and listen for caption updates
+    event_captions = entry.options.get(CONF_EVENT_CAPTIONS, DEFAULT_EVENT_CAPTIONS)
+    if hasattr(arlo, "feed"):
+        arlo.feed.enable_captions(event_captions)
+
+    from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
+    from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID
+    from homeassistant.helpers import entity_registry as er
+    from .utils import get_entity_identifiers
+
+    def _on_caption_update(cam: Any, attr: str, data: Any) -> None:
+        unique_id, _ = get_entity_identifiers(
+            hass.data[COMPONENT_CONFIG][COMPONENT_DOMAIN], cam
+        )
+        entity_id = er.async_get(hass).async_get_entity_id(
+            CAMERA_DOMAIN, COMPONENT_DOMAIN, unique_id
+        )
+        hass.bus.async_fire(EVENT_CAPTION_UPDATED, {
+            ATTR_ENTITY_ID: entity_id,
+            ATTR_DEVICE_ID: cam.device_id,
+            ATTR_CAPTION: data.get("caption"),
+            ATTR_PEOPLE: data.get("people", []),
+            ATTR_VEHICLES: data.get("vehicles", []),
+            ATTR_CAPTURED_AT: data.get("captured_at"),
+            ATTR_UPDATE: data.get("update", False),
+        })
+
+    for cam in arlo.cameras:
+        cam.add_attr_callback(CAPTION_UPDATE_KEY, _on_caption_update)
 
     # Check for shared devices with restricted permissions (repairs issue & warning)
     from homeassistant.helpers.issue_registry import (
@@ -397,14 +425,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _LOGGER.debug(f"unloading it {entry.title}")
     unload_ok = await hass.config_entries.async_unload_platforms(entry, ARLO_PLATFORMS)
     if unload_ok:
-        # Home Assistant cancels the running caption lookups with the entry.
-        captions = hass.data.get(COMPONENT_CAPTIONS)
-        if captions is not None:
-            captions.enable(False)
         arlo = hass.data.get(COMPONENT_DATA)
         if arlo is not None:
+            if hasattr(arlo, "feed"):
+                arlo.feed.enable_captions(False)
             await arlo.stop(logout=True)
-        hass.data.pop(COMPONENT_CAPTIONS, None)
         hass.data.pop(COMPONENT_DATA, None)
         hass.data.pop(COMPONENT_SERVICES, None)
         hass.data.pop(COMPONENT_CONFIG, None)
@@ -483,9 +508,10 @@ async def update_listener(hass: HomeAssistant, entry: ConfigEntry):
         str(Platform.SENSOR): cfg.sensor_config,
         str(Platform.SWITCH): cfg.switch_config,
     }
-    captions = hass.data.get(COMPONENT_CAPTIONS)
-    if captions is not None:
-        captions.enable(entry.options.get(CONF_EVENT_CAPTIONS, DEFAULT_EVENT_CAPTIONS))
+    event_captions = entry.options.get(CONF_EVENT_CAPTIONS, DEFAULT_EVENT_CAPTIONS)
+    arlo = hass.data.get(COMPONENT_DATA)
+    if arlo is not None and hasattr(arlo, "feed"):
+        arlo.feed.enable_captions(event_captions)
     # XXX remove orphaned entries
     await hass.config_entries.async_forward_entry_setups(entry, ARLO_PLATFORMS)
 
@@ -521,7 +547,10 @@ async def async_login(hass: HomeAssistant, conf: dict):
                 return arlo
 
             last_err = str(arlo.last_error or "")
+            retry_after = arlo.retry_after
             await arlo.stop()
+            if isinstance(retry_after, int) and retry_after > 0:
+                raise ConfigEntryNotReady(f"Arlo login rate limited for {retry_after}s")
 
             # Fail fast if credentials were explicitly rejected by Arlo
             if any(err in last_err for err in ("Password not correct", "9015", "login failed: 401")):
@@ -551,7 +580,7 @@ async def async_login(hass: HomeAssistant, conf: dict):
                 arlo.last_error,
             )
 
-        except ConfigEntryAuthFailed:
+        except (ConfigEntryAuthFailed, ConfigEntryNotReady):
             raise
         except Exception as ex:
             if attempt == 1:

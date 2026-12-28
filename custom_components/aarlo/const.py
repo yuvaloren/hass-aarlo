@@ -6,7 +6,6 @@ COMPONENT_DOMAIN = "aarlo"
 COMPONENT_DATA = "aarlo-data"
 COMPONENT_SERVICES = "aarlo-services"
 COMPONENT_CONFIG = "aarlo-config"
-COMPONENT_CAPTIONS = "aarlo-captions"
 COMPONENT_ATTRIBUTION = "Data provided by my.arlo.com"
 COMPONENT_BRAND = "Arlo"
 
@@ -131,9 +130,8 @@ ATTR_PEOPLE = "people"
 ATTR_VEHICLES = "vehicles"
 ATTR_UPDATE = "update"
 
-# Event captions
+# Events
 EVENT_CAPTION_UPDATED = "aarlo_caption_updated"
-SIGNAL_CAPTION_UPDATED = "aarlo_caption_updated_{}"  # {} is the camera's device id
 
 # Alarm Specifics
 STATE_ALARM_ARLO_DISARMED = "disarmed"

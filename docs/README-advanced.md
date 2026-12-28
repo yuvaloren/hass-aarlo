@@ -280,22 +280,20 @@ The following camera statuses are reported:
 
 _Arlo_ can write a caption for each recording, a short description of what happens in it, and can recognize the people and vehicles in it. _Aarlo_ can show both. The captions need an _Arlo_ plan that includes Event Captions. The names need a plan that recognizes people and vehicles, and are the names you gave them in the _Arlo_ app.
 
-Click **Configure** on the Aarlo integration and, on the **Sensors** screen, turn on **Event captions**. It is off by default: when it is on, every new recording of every camera costs one or more extra requests to _Arlo_.
+Click **Configure** on the Aarlo integration and, on the **Sensors** screen, turn on **Event captions**. It is off by default: when it is on, every new recording of every camera queries Arlo Feed.
 
-When a camera makes a recording, _Aarlo_ looks it up in _Arlo's_ Feed. _Arlo_ can take a while to write the caption and to attach the names, so _Aarlo_ looks again a few times over the next 3 minutes, until the recording has a caption and either a name or nothing _Arlo_ could name.
+When a camera makes a recording, _Aarlo_ looks it up in _Arlo's_ Feed. _Arlo_ can take a few seconds to write the caption and attach the names, so _pyaarlo_ follows up over the next 3 minutes until the recording has a complete caption and recognition data.
 
 The camera's `sensor.aarlo_last_...` sensor gets these attributes:
 
 | Attribute             | Description                                                                                                                  |
 |-----------------------|------------------------------------------------------------------------------------------------------------------------------|
-| `captured_at`         | When the last recording started, in UTC. Always there, with the option on or off.                                            |
+| `captured_at`         | When the last recording started, in UTC. Always present with the option on or off.                                            |
 | `caption`             | _Arlo's_ caption for the last recording. Not set while it has none.                                                          |
 | `recognized_people`   | Names of the people _Arlo_ recognized in the last recording. Empty if it named no one, not set until _Arlo_ has answered.    |
 | `recognized_vehicles` | Names of the vehicles _Arlo_ recognized in the last recording. Empty if it named none, not set until _Arlo_ has answered.    |
 
-An `aarlo_caption_updated` event fires when _Arlo_ has a caption or a name for a new recording; see [Events](#events). Usually that is once per recording. If the names arrive after the caption, or the caption after the names, it fires again with `update` set to `true`. Every event carries all that _Arlo_ has said about the recording so far, so an update replaces the earlier event; the two have the same `captured_at`. A recording is new if it started after _Aarlo_ did. The last recording at start-up, one still recording when _Aarlo_ starts, and each camera's last recording when you turn the option on fill in the attributes and fire no event.
-
-This needs a _pyaarlo_ that can read the Feed's items and labels. With an older _pyaarlo_ the log says so and nothing is looked up.
+An `aarlo_caption_updated` event fires when _Arlo_ has a caption or a name for a new recording; see [Events](#events). Usually that is once per recording. If the names arrive after the caption, or the caption after the names, it fires again with `update` set to `true`. Every event carries all that _Arlo_ has said about the recording so far, so an update replaces the earlier event; the two have the same `captured_at`.
 
 # Services
 
@@ -434,3 +432,4 @@ An update carries the names again: if _Arlo_ writes the caption after the names,
       media_player_entity_id: media_player.kitchen
       message: "{{ (trigger.event.data.people + trigger.event.data.vehicles) | join(' and ') }} at the front door"
 ```
+
